@@ -133,6 +133,7 @@
 	const hiddenCommentCount = $derived(sortedComments.length - visibleComments.length);
 
 	function toggleSortOrder() {
+		newCommentContent = editorRef?.getMarkdown() ?? newCommentContent;
 		collectionPreferences.setCommentSortOrder(sortOrder === 'oldest' ? 'newest' : 'oldest');
 		renderedCommentLimit = RENDER_WINDOW_STEP;
 	}
@@ -504,6 +505,65 @@
 	}
 </script>
 
+{#snippet loadMoreButton(spacing)}
+	{#if hasMore || hiddenCommentCount > 0}
+		<div class="flex justify-center {spacing}">
+			<Button
+				variant="secondary"
+				size="small"
+				dataTestid="comments-load-more"
+				onclick={showOlderComments}
+				disabled={isLoadingMore}
+			>
+				{isLoadingMore ? t('common.loading') : t('common.loadMore')}
+			</Button>
+		</div>
+	{/if}
+{/snippet}
+
+{#snippet commentForm(spacing)}
+	{#if canComment}
+	<div class={spacing} onfocusout={() => saveDraft(editorRef?.getMarkdown() ?? newCommentContent)}>
+		<CommentComposer
+			bind:content={newCommentContent}
+			bind:editor={editorRef}
+			submitting={isSubmitting}
+			shortcut={submitShortcut}
+			{itemId}
+			{workspaceId}
+			{isPersonalWorkspace}
+			uploadInternal={isInternalComment}
+			enablePageLinks={true}
+			composerTestId="comment-composer"
+			editorTestId="comment-editor"
+			submitTestId="comment-submit"
+			onkeydown={handleCommentKeydown}
+			onsubmit={submitComment}
+		>
+			{#snippet leading()}
+				{#if workspaceId && !isPersonalWorkspace && isExternalRequest}
+					<CannedResponsePicker
+						{workspaceId}
+						onSelect={insertCannedResponse}
+					/>
+				{/if}
+			{/snippet}
+			{#snippet trailing()}
+				{#if isExternalRequest || isPortalRequest || enableInternalComments}
+					<Checkbox
+						bind:checked={isInternalComment}
+						dataTestid="comment-internal-note"
+						label={t('comments.internalNote')}
+						hint={isPortalRequest ? t('comments.internalNoteHint') : t('comments.internalNoteHintGeneral')}
+						size="small"
+					/>
+				{/if}
+			{/snippet}
+		</CommentComposer>
+	</div>
+	{/if}
+{/snippet}
+
 <div class="comments-section" data-testid="comments-section">
 	{#if loadFailed}
 		<StateDisplay type="error" message={t('comments.failedToLoad')} onRetry={pollForNewComments} />
@@ -542,18 +602,10 @@
 		</div>
 	{/if}
 
-	{#if hasMore || hiddenCommentCount > 0}
-		<div class="flex justify-center mb-4">
-			<Button
-				variant="secondary"
-				size="small"
-				dataTestid="comments-load-more"
-				onclick={showOlderComments}
-				disabled={isLoadingMore}
-			>
-				{isLoadingMore ? t('common.loading') : t('common.loadMore')}
-			</Button>
-		</div>
+	{#if sortOrder === 'oldest'}
+		{@render loadMoreButton('mb-4')}
+	{:else}
+		{@render commentForm('mb-6')}
 	{/if}
 
 	<!-- Comments List -->
@@ -653,46 +705,10 @@
 
 	<AttachmentDiagramList bind:this={attachmentPreview} />
 
-	<!-- Comment Form -->
-	{#if canComment}
-	<div class="mt-6" onfocusout={() => saveDraft(editorRef?.getMarkdown() ?? newCommentContent)}>
-		<CommentComposer
-			bind:content={newCommentContent}
-			bind:editor={editorRef}
-			submitting={isSubmitting}
-			shortcut={submitShortcut}
-			{itemId}
-			{workspaceId}
-			{isPersonalWorkspace}
-			uploadInternal={isInternalComment}
-			enablePageLinks={true}
-			composerTestId="comment-composer"
-			editorTestId="comment-editor"
-			submitTestId="comment-submit"
-			onkeydown={handleCommentKeydown}
-			onsubmit={submitComment}
-		>
-			{#snippet leading()}
-				{#if workspaceId && !isPersonalWorkspace && isExternalRequest}
-					<CannedResponsePicker
-						{workspaceId}
-						onSelect={insertCannedResponse}
-					/>
-				{/if}
-			{/snippet}
-			{#snippet trailing()}
-				{#if isExternalRequest || isPortalRequest || enableInternalComments}
-					<Checkbox
-						bind:checked={isInternalComment}
-						dataTestid="comment-internal-note"
-						label={t('comments.internalNote')}
-						hint={isPortalRequest ? t('comments.internalNoteHint') : t('comments.internalNoteHintGeneral')}
-						size="small"
-					/>
-				{/if}
-			{/snippet}
-		</CommentComposer>
-	</div>
+	{#if sortOrder === 'newest'}
+		{@render loadMoreButton('mt-4')}
+	{:else}
+		{@render commentForm('mt-6')}
 	{/if}
 </div>
 
