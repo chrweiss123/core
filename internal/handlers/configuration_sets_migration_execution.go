@@ -78,6 +78,14 @@ func (h *ConfigurationSetHandler) ExecuteMigration(w http.ResponseWriter, r *htt
 		}
 	}
 
+	if bypass, err := h.rejectWorkflowMigrationApprovalBypass(&migrationReq); err != nil {
+		respondInternalError(w, r, err)
+		return
+	} else if bypass != "" {
+		respondBadRequest(w, r, bypass)
+		return
+	}
+
 	// Start transaction for atomic migration
 	tx, err := h.db.Begin()
 	if err != nil {
@@ -286,6 +294,14 @@ func (h *ConfigurationSetHandler) ExecuteComprehensiveMigration(w http.ResponseW
 		return
 	} else if invalid != "" {
 		respondBadRequest(w, r, invalid)
+		return
+	}
+
+	if bypass, err := h.rejectMigrationApprovalBypass(&req); err != nil {
+		respondInternalError(w, r, err)
+		return
+	} else if bypass != "" {
+		respondBadRequest(w, r, bypass)
 		return
 	}
 

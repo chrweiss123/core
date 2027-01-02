@@ -203,9 +203,33 @@ func (s *ItemTypeChangeService) ValidateStatusMapping(ctx context.Context, item 
 	return nil
 }
 
+// ValidateKeptStatus rejects a type change that keeps the current status while
+// an approval is pending or the target type requires an approval in that
+// status, because the item would sit there without ever being approved.
+func (s *ItemTypeChangeService) ValidateKeptStatus(ctx context.Context, item *models.Item, targetTypeID int) error {
+	if item.StatusID == nil {
+		return nil
+	}
+	pending, err := s.itemHasPendingApproval(item.ID)
+	if err != nil {
+		return err
+	}
+	if pending {
+		return &validation.ValidationError{Field: "item_type_id", Message: "Cannot change item type while an approval is pending"}
+	}
+	bound, err := s.statusIsApprovalBound(ctx, item.WorkspaceID, targetTypeID, *item.StatusID)
+	if err != nil {
+		return err
+	}
+	if bound {
+		return &validation.ValidationError{Field: "item_type_id", Message: "Current status requires approval in the target item type; item type change is blocked"}
+	}
+	return nil
+}
+
 // ApplyChange runs the item-type change atomically: it updates the item fields
 // and records the history rows. Callers must have already validated inputs via
-// Analyze + ValidateStatusMapping.
+// Analyze + ValidateStatusMapping (status changes) or ValidateKeptStatus.
 func (s *ItemTypeChangeService) ApplyChange(itemID, userID, targetTypeID int, nextStatusID *int, original *models.Item) ([]HistoryEntry, error) {
 	finalStatusID := original.StatusID
 	if nextStatusID != nil {

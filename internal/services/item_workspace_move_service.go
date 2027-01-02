@@ -795,16 +795,7 @@ func (s *ItemWorkspaceMoveService) validateWorkflowGuards(ctx context.Context, i
 			Message: "Cannot move an item while an approval is pending",
 		}
 	}
-	if item.StatusID == nil || preview.TargetStatusID == *item.StatusID {
-		return nil
-	}
-
 	targetTypeID := preview.TargetItemTypeID
-	targetWorkflowID, err := guard.workflowService.GetWorkflowIDForItem(preview.DestinationWorkspaceID, &targetTypeID)
-	if err != nil {
-		return fmt.Errorf("resolve destination workflow: %w", err)
-	}
-
 	approvalBound, err := guard.statusIsApprovalBound(ctx, preview.DestinationWorkspaceID, targetTypeID, preview.TargetStatusID)
 	if err != nil {
 		return err
@@ -814,6 +805,14 @@ func (s *ItemWorkspaceMoveService) validateWorkflowGuards(ctx context.Context, i
 			Field:   "target_status_id",
 			Message: "Target status requires approval in the destination workspace",
 		}
+	}
+	if item.StatusID == nil || preview.TargetStatusID == *item.StatusID {
+		return nil
+	}
+
+	targetWorkflowID, err := guard.workflowService.GetWorkflowIDForItem(preview.DestinationWorkspaceID, &targetTypeID)
+	if err != nil {
+		return fmt.Errorf("resolve destination workflow: %w", err)
 	}
 	if targetWorkflowID == nil {
 		return nil

@@ -1927,6 +1927,8 @@ func (s *ItemApplicationService) ChangeType(ctx context.Context, actor AuditActo
 			return nil, err
 		}
 		nextStatusID = input.TargetStatusID
+	} else if err := service.ValidateKeptStatus(ctx, original, input.TargetItemTypeID); err != nil {
+		return nil, err
 	}
 	if s.activity != nil {
 		_ = s.activity.TrackItemActivity(actor.UserID, itemID, ActivityEdit)

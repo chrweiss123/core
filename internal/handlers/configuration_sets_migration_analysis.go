@@ -767,15 +767,18 @@ func (h *ConfigurationSetHandler) analyzeStatusMigrationForRequest(req *models.C
 	})
 }
 
-func (h *ConfigurationSetHandler) resolveMigrationTargetWorkflowID(req *models.ComprehensiveMigrationRequest, sourceTypeID *int) (*int, error) {
-	targetTypeID := sourceTypeID
+func migrationTargetTypeID(req *models.ComprehensiveMigrationRequest, sourceTypeID *int) *int {
 	for _, mapping := range req.ItemTypeMappings {
 		if nullableInt(mapping.FromItemTypeID) == nullableInt(sourceTypeID) {
 			id := mapping.ToItemTypeID
-			targetTypeID = &id
-			break
+			return &id
 		}
 	}
+	return sourceTypeID
+}
+
+func (h *ConfigurationSetHandler) resolveMigrationTargetWorkflowID(req *models.ComprehensiveMigrationRequest, sourceTypeID *int) (*int, error) {
+	targetTypeID := migrationTargetTypeID(req, sourceTypeID)
 	if req.ApplyItemTypeConfigsToConfigSet != nil {
 		for _, config := range *req.ApplyItemTypeConfigsToConfigSet {
 			if targetTypeID != nil && config.ItemTypeID == *targetTypeID && config.WorkflowID != nil {
@@ -786,6 +789,136 @@ func (h *ConfigurationSetHandler) resolveMigrationTargetWorkflowID(req *models.C
 		targetTypeID = nil
 	}
 	return h.resolveConfigSetWorkflowID(req.NewConfigurationSetID, targetTypeID, req.ApplyWorkflowToConfigSet)
+}
+
+// rejectMigrationApprovalBypass returns a message when the migration would put
+// an item into a status that the target approval set binds to an approval, or
+// keep it in such a status under a new type. Migrated items never get an
+// approval request, so they would sit there without ever being approved.
+func (h *ConfigurationSetHandler) rejectMigrationApprovalBypass(req *models.ComprehensiveMigrationRequest) (string, error) {
+	counts, err := repository.NewItemRepository(h.db).ListItemTypeStatusCountsForWorkspaces(req.WorkspaceIDs)
+	if err != nil {
+		return "", err
+	}
+	for _, row := range counts {
+		finalStatusID := row.StatusID
+		for _, mapping := range req.StatusMappings {
+			if nullableInt(mapping.FromStatusID) == row.StatusID && nullableInt(mapping.ItemTypeID) == nullableInt(row.ItemTypeID) {
+				finalStatusID = mapping.ToStatusID
+			}
+		}
+		if finalStatusID == 0 {
+			continue
+		}
+		targetTypeID := migrationTargetTypeID(req, row.ItemTypeID)
+		if nullableInt(targetTypeID) == nullableInt(row.ItemTypeID) && finalStatusID == row.StatusID {
+			continue
+		}
+		approvalSetID, err := h.resolveMigrationTargetApprovalSetID(req, targetTypeID)
+		if err != nil {
+			return "", err
+		}
+		bound, err := h.approvalSetBindsStatus(approvalSetID, finalStatusID)
+		if err != nil {
+			return "", err
+		}
+		if bound {
+			return fmt.Sprintf("Items of %q would move into status ID %d, which requires an approval in the target configuration set", row.ItemTypeName, finalStatusID), nil
+		}
+	}
+	return "", nil
+}
+
+// rejectWorkflowMigrationApprovalBypass is the counterpart of
+// rejectMigrationApprovalBypass for the workflow-only migration: it rejects a
+// status mapping that moves items into a status their type's approval set binds.
+func (h *ConfigurationSetHandler) rejectWorkflowMigrationApprovalBypass(req *models.WorkflowMigrationRequest) (string, error) {
+	counts, err := repository.NewItemRepository(h.db).ListItemTypeStatusCountsForWorkspaces(req.WorkspaceIDs)
+	if err != nil {
+		return "", err
+	}
+	for _, mapping := range req.StatusMappings {
+		for _, row := range counts {
+			if row.StatusID == mapping.ToStatusID || nullableInt(mapping.FromStatusID) != row.StatusID {
+				continue
+			}
+			if mapping.ItemTypeID != nil && nullableInt(mapping.ItemTypeID) != nullableInt(row.ItemTypeID) {
+				continue
+			}
+			approvalSetID, err := h.resolveConfigSetApprovalSetID(req.ConfigurationSetID, row.ItemTypeID)
+			if err != nil {
+				return "", err
+			}
+			bound, err := h.approvalSetBindsStatus(approvalSetID, mapping.ToStatusID)
+			if err != nil {
+				return "", err
+			}
+			if bound {
+				return fmt.Sprintf("Items of %q would move into status ID %d, which requires an approval in the target configuration set", row.ItemTypeName, mapping.ToStatusID), nil
+			}
+		}
+	}
+	return "", nil
+}
+
+// resolveMigrationTargetApprovalSetID resolves the approval set that applies to
+// an item type after the migration, including a proposed item-type list that
+// replaces the persisted overrides.
+func (h *ConfigurationSetHandler) resolveMigrationTargetApprovalSetID(req *models.ComprehensiveMigrationRequest, targetTypeID *int) (*int, error) {
+	if req.ApplyItemTypeConfigsToConfigSet == nil {
+		return h.resolveConfigSetApprovalSetID(req.NewConfigurationSetID, targetTypeID)
+	}
+	defaultApprovalSetID, err := h.resolveConfigSetApprovalSetID(req.NewConfigurationSetID, nil)
+	if err != nil || targetTypeID == nil {
+		return defaultApprovalSetID, err
+	}
+	for _, config := range *req.ApplyItemTypeConfigsToConfigSet {
+		if config.ItemTypeID != *targetTypeID {
+			continue
+		}
+		if config.ApprovalSetID != nil {
+			return config.ApprovalSetID, nil
+		}
+		if config.WorkflowID == nil {
+			return defaultApprovalSetID, nil
+		}
+		defaultWorkflowID, err := h.resolveConfigSetWorkflowID(req.NewConfigurationSetID, nil, req.ApplyWorkflowToConfigSet)
+		if err != nil {
+			return nil, err
+		}
+		if defaultWorkflowID != nil && *defaultWorkflowID == *config.WorkflowID {
+			return defaultApprovalSetID, nil
+		}
+		return nil, nil
+	}
+	return defaultApprovalSetID, nil
+}
+
+func (h *ConfigurationSetHandler) resolveConfigSetApprovalSetID(configSetID int, itemTypeID *int) (*int, error) {
+	var approvalSetID sql.NullInt64
+	err := h.db.QueryRow(`
+		SELECT COALESCE(csit.approval_set_id, CASE WHEN csit.workflow_id IS NULL OR csit.workflow_id = cs.workflow_id THEN cs.approval_set_id END)
+		FROM configuration_sets cs
+		LEFT JOIN configuration_set_item_types csit
+		  ON csit.configuration_set_id = cs.id AND csit.item_type_id = ?
+		WHERE cs.id = ?
+	`, nullableInt(itemTypeID), configSetID).Scan(&approvalSetID)
+	if err != nil || !approvalSetID.Valid {
+		return nil, err
+	}
+	id := int(approvalSetID.Int64)
+	return &id, nil
+}
+
+func (h *ConfigurationSetHandler) approvalSetBindsStatus(approvalSetID *int, statusID int) (bool, error) {
+	if approvalSetID == nil {
+		return false, nil
+	}
+	var bound bool
+	err := h.db.QueryRow(`
+		SELECT EXISTS(SELECT 1 FROM approval_set_statuses WHERE approval_set_id = ? AND status_id = ? AND is_active = true)
+	`, *approvalSetID, statusID).Scan(&bound)
+	return bound, err
 }
 
 func (h *ConfigurationSetHandler) analyzeStatusMigrationWithWorkflows(workspaceIDs []int, resolveWorkflow func(*int) (*int, error)) ([]models.StatusMigrationInfo, bool, error) {
