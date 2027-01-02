@@ -108,6 +108,18 @@
   const testCaseNavigation = $state({ folders: null, position: null });
   setContext(TEST_CASE_NAVIGATION, testCaseNavigation);
   let mainScrollElement = $state(null);
+  const PAGE_SCROLL_KEYS = new Set(['Home', 'End', 'PageUp', 'PageDown']);
+
+  // The page scrolls inside <main>, not the document, so these keys do nothing
+  // while focus is on the body or the app shell. Focus the scroller on demand.
+  function focusPageScroller(event) {
+    if (!PAGE_SCROLL_KEYS.has(event.key) || event.defaultPrevented) return;
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    const active = document.activeElement;
+    if (active !== document.body && active?.id !== 'app-main') return;
+    const scroller = mainScrollElement?.querySelector('[data-page-scroller]') ?? mainScrollElement;
+    scroller?.focus({ preventScroll: true });
+  }
   setContext(VIRTUAL_SCROLL_CONTEXT, {
     get element() { return mainScrollElement; },
     get revision() {
@@ -495,7 +507,7 @@
 
 </script>
 
-<svelte:window bind:innerWidth={viewportWidth} />
+<svelte:window bind:innerWidth={viewportWidth} onkeydown={focusPageScroller} />
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div
@@ -599,7 +611,8 @@
           <main
             bind:this={mainScrollElement}
             data-testid="main-content-scroll"
-            class="flex-1 min-h-0 overflow-y-auto"
+            tabindex="-1"
+            class="flex-1 min-h-0 overflow-y-auto outline-none"
             style={paneBaselineContextVars}
           >
             {#if navigationLifetime.ready && requirementsReady}

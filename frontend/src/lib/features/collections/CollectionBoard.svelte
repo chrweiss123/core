@@ -1972,8 +1972,10 @@
            axes; the horizontal scrollbar sits at the bottom of the area. -->
       <div
         bind:this={boardScrollElement}
-        class="@container min-h-0 min-w-0 max-w-full flex-1 w-full overflow-auto"
+        class="@container min-h-0 min-w-0 max-w-full flex-1 w-full overflow-auto outline-none"
         data-testid="board-scroll-container"
+        data-page-scroller
+        tabindex="-1"
         onfocusin={(event) => {
           const target = event.target;
           if (target instanceof HTMLElement && target.matches('[data-item-card]')) {
